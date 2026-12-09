@@ -23,3 +23,6 @@ l'anteprima, scegli il nome e premi Aggiungi al catalogo. Il modello appare
 anche sui telefoni già collegati. La cartella library contiene i modelli
 salvati: copiala insieme all'app se cambi PC. La prima animazione inclusa
 viene riprodotta in ciclo. Per i modelli importati il browser richiede WebGL 2.
+
+Il limite di importazione è 512 MiB per file, archivio decompresso e GLB finale.
+Oltre 64 MiB puoi aggiungere il modello senza generare l’anteprima sul PC.

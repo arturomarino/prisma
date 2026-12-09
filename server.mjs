@@ -1,13 +1,15 @@
 import http from 'node:http';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
-import {readFile, mkdir, readdir, writeFile, rename, rm} from 'node:fs/promises';
+import {readFile, mkdir, readdir, open, rename, rm} from 'node:fs/promises';
+import {pipeline} from 'node:stream/promises';
+import {maxModelBytes, modelLimitLabel} from './public/import-limits.mjs';
 const clients = new Set();
 const ids = ['orbita','robot','cristallo','razzo'];
 let scene = {id:null, revision:0};
 const port = Number(process.env.PORT || 8080);
 const assets = {'/':'index.html','/tv':'index.html','/style.css':'style.css','/app.js':'app.js','/models.js':'models.js'};
-Object.assign(assets,{'/import':'import.html','/import.js':'import.js','/imported.js':'imported.js'});
+Object.assign(assets,{'/import':'import.html','/import.js':'import.js','/import-limits.mjs':'import-limits.mjs','/imported.js':'imported.js','/unpack.js':'unpack.js'});
 for(const file of await readdir(new URL('./public/vendor/',import.meta.url)))assets['/vendor/'+file]='vendor/'+file;
 const library=new URL('./library/',import.meta.url);
 await mkdir(library,{recursive:true});
@@ -20,7 +22,7 @@ function catalogFrame(){
   const entries=Array.from(catalog.values(),({id,name})=>({id,name,type:'Modello importato'}));
   return 'event: catalog\ndata: '+JSON.stringify(entries)+'\n\n';
 }
-const types = {html:'text/html',css:'text/css',js:'text/javascript',wasm:'application/wasm',txt:'text/plain'};
+const types = {html:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript',wasm:'application/wasm',txt:'text/plain'};
 const urls = () => Object.values(os.networkInterfaces()).flat().filter(a=>a && a.family==='IPv4' && !a.internal).map(a=>'http://'+a.address+':'+port);
 const frame = () => 'data: '+JSON.stringify(scene)+'\n\n';
 http.createServer(async(req,res)=>{
@@ -50,25 +52,52 @@ http.createServer(async(req,res)=>{
     const file=id+'_'+Buffer.from(name).toString('base64url')+'.glb';
     if(Buffer.byteLength(file)>255)return finish(400,'Scegli un nome più breve.');
     const temp=new URL(id+'.tmp',library);
+    if(Number(req.headers['content-length'])>maxModelBytes)return finish(413,'Il modello supera '+modelLimitLabel+'.');
+    let handle;
     try{
-      const chunks=[];let size=0;
-      for await(const chunk of req){size+=chunk.length;if(size>64*1024*1024)return finish(413,'Il modello supera 64 MiB.');chunks.push(chunk)}
-      const data=Buffer.concat(chunks);
-      if(data.length<20||data.toString('ascii',0,4)!=='glTF'||data.readUInt32LE(4)!==2||data.readUInt32LE(8)!==data.length||data.toString('ascii',16,20)!=='JSON')return finish(400,'File GLB non valido.');
+      handle=await open(temp,'wx+');
+      let size=0;
+      for await(const chunk of req){
+        size+=chunk.length;
+        if(size>maxModelBytes)return finish(413,'Il modello supera '+modelLimitLabel+'.');
+        await handle.writeFile(chunk);
+      }
+      const header=Buffer.alloc(20);
+      await handle.read(header,0,20,0);
+      const jsonSize=header.readUInt32LE(12);
+      if(size<20||header.toString('ascii',0,4)!=='glTF'||header.readUInt32LE(4)!==2||
+        header.readUInt32LE(8)!==size||header.toString('ascii',16,20)!=='JSON'||jsonSize>size-20)return finish(400,'File GLB non valido.');
       let doc;
-      try{doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)))}catch{return finish(400,'Scena non valida.')}
-      if(!doc.meshes?.length||[...(doc.buffers||[]),...(doc.images||[])].some(item=>item.uri&&!item.uri.startsWith('data:')))return finish(400,'Serve una scena con geometria e risorse incorporate.');
-      await writeFile(temp,data);await rename(temp,new URL(file,library));
+      try{
+        const json=Buffer.alloc(jsonSize);
+        let offset=0;
+        while(offset<jsonSize){
+          const {bytesRead}=await handle.read(json,offset,jsonSize-offset,20+offset);
+          if(!bytesRead)throw Error();
+          offset+=bytesRead;
+        }
+        doc=JSON.parse(json.toString('utf8'));
+      }catch{return finish(400,'Scena non valida.')}
+      if(!doc?.meshes?.length||[...(doc.buffers||[]),...(doc.images||[])].some(item=>item.uri&&!item.uri.startsWith('data:')))return finish(400,'Serve una scena con geometria e risorse incorporate.');
+      await handle.close();
+      handle=null;
+      await rename(temp,new URL(file,library));
       catalog.set(id,{id,name,file});
       for(const client of clients)client.write(catalogFrame());
       return finish(201,id);
-    }catch{await rm(temp,{force:true});return finish(500,'Salvataggio non riuscito.')}
+    }catch{return finish(500,'Salvataggio non riuscito.')}
+    finally{await handle?.close();await rm(temp,{force:true})}
   }
   if(req.method==='GET'&&path.startsWith('/model/')){
     const model=catalog.get(path.slice(7));
     if(!model)return finish(404,'Modello assente');
-    try{const data=await readFile(new URL(model.file,library));res.setHeader('Content-Type','model/gltf-binary');return finish(200,data)}
-    catch{return finish(404,'File assente')}
+    try{
+      const handle=await open(new URL(model.file,library),'r');
+      const {size}=await handle.stat();
+      res.writeHead(200,{'Content-Type':'model/gltf-binary','Content-Length':size});
+      await pipeline(handle.createReadStream(),res);
+    }catch{if(!res.headersSent)finish(404,'File assente');else res.destroy()}
+    return;
   }
   if(req.method==='GET' && path==='/addresses') return finish(200,JSON.stringify(urls()));
   if(req.method!=='GET' || !Object.hasOwn(assets,path)) return finish(404,'Pagina assente');
