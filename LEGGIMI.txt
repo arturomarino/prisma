@@ -1,0 +1,25 @@
+PRISMA — Installazione locale
+Richiede Node.js 18 o successivo sul PC. Nessuna dipendenza da installare.
+
+1. Apri un terminale nella cartella Prisma ed esegui
+   node server.mjs
+2. Sul PC apri http://localhost:8080/tv. Collega la TV come schermo esterno,
+   sposta la finestra sulla TV (oppure duplica lo schermo) e premi Avvia proiezione.
+3. Sul telefono, collegato alla stessa rete locale, apri l'indirizzo LAN
+   indicato dal ricevitore o dal terminale. Se compaiono più indirizzi usa
+   quello dell'interfaccia Wi-Fi/Ethernet collegata alla rete del telefono.
+4. Sul telefono scorri in orizzontale per scegliere il modello. Scorri verso l’alto per proiettarlo.
+   I ricevitori collegati mostrano l'ultimo modello inviato. Al ricollegamento
+   il server ripristina la scena corrente. Riavviare il server azzera la scena.
+5. Clicca al centro della proiezione per regolare specchio, rotazione e dimensione.
+   Se il telefono non si collega, verifica che il firewall del PC consenta Node
+   sulla rete privata e che la rete permetta la comunicazione tra dispositivi.
+6. Ferma il server con Ctrl+C. Usalo su una rete locale fidata: ogni dispositivo
+   che raggiunge il server può cambiare la scena.
+
+Importazione: sul PC apri http://localhost:8080/import, scegli un GLB autonomo
+oppure uno ZIP con una sola scena glTF 2.0 e le relative risorse. Verifica
+l'anteprima, scegli il nome e premi Aggiungi al catalogo. Il modello appare
+anche sui telefoni già collegati. La cartella library contiene i modelli
+salvati: copiala insieme all'app se cambi PC. La prima animazione inclusa
+viene riprodotta in ciclo. Per i modelli importati il browser richiede WebGL 2.
